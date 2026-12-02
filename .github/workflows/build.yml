@@ -1,0 +1,59 @@
+name: Build portable exe
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish single-file portable exe
+        shell: pwsh
+        run: |
+          $version = "1.0.${{ github.run_number }}"
+          dotnet publish src/FloatFeed/FloatFeed.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none `
+            -p:Version=$version `
+            -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem publish
+          Compress-Archive -Path publish/FloatFeed.exe -DestinationPath FloatFeed-portable-win-x64.zip
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: FloatFeed-win-x64
+          path: publish/FloatFeed.exe
+
+      - name: Create GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = @"
+          Portable build - no installer, no admin rights needed.
+
+          1. Download **FloatFeed.exe** (or the zip) below.
+          2. Put it in any folder you can write to (e.g. Documents\FloatFeed).
+          3. Double-click it. Settings are saved next to the exe as FloatFeed.settings.json.
+
+          Built from ${{ github.sha }}.
+          "@
+          gh release create "v$env:VERSION" publish/FloatFeed.exe FloatFeed-portable-win-x64.zip `
+            --title "FloatFeed v$env:VERSION" --notes $notes --target ${{ github.sha }}
