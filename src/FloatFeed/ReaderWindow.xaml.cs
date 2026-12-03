@@ -41,6 +41,7 @@ namespace FloatFeed
         private bool _awaitingNavStart;
         private ulong _pendingNavId;
         private int _webSteps;              // pages the user clicked through from the article (for Back)
+        private bool _ownNavPending;
         private readonly DispatcherTimer _extractTimeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
 
         private bool _positioning;
@@ -301,6 +302,7 @@ namespace FloatFeed
             _inReaderDoc = false;
             _lastDocBody = null;
             _webSteps = 0;
+            _ownNavPending = true;   // WebView2 reports API navigations as "user initiated"; don't count this one
             SetPageBackground(readerPage: false);
             SetWebVisible(visible);
             if (visible) SetStatus("Loading…");
@@ -592,10 +594,14 @@ namespace FloatFeed
 
             if (IsWebLink(uri))
             {
-                if (_awaitingNavStart)
+                if (_ownNavPending)
                 {
-                    _pendingNavId = e.NavigationId;
-                    _awaitingNavStart = false;
+                    _ownNavPending = false;
+                    if (_awaitingNavStart)
+                    {
+                        _pendingNavId = e.NavigationId;
+                        _awaitingNavStart = false;
+                    }
                 }
                 else if (!_inReaderDoc && e.IsUserInitiated && e.NavigationKind == CoreWebView2NavigationKind.NewDocument)
                 {
