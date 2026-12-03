@@ -5,10 +5,14 @@ A small floating, see-through RSS/Atom reader widget for Windows.
 - **Portable**: one `FloatFeed.exe`, no installer, no admin rights, no .NET install needed.
 - **Floats on top** of other windows (toggle with the pin button).
 - **Transparent**: background opacity from 0–100%, adjustable live in settings.
+- **Your colours**: pick text, accent and background colours (presets or any `#RRGGBB`).
 - **Resizable**: drag any edge or corner. Drag the header to move it.
 - **Your feeds**: add any RSS or Atom URL, untick a feed to hide it, or remove it.
+- Each article shows its source, publish date/time and how long ago it was posted.
 - Click an article to open it in your browser. Read articles are dimmed. Right-click for copy link / mark read.
 - Auto-refresh (default every 15 min), `F5` to refresh now, and a feed filter at the top left.
+- **Tray icon**: click it to show/hide the widget; right-click for refresh, always-on-top, settings and exit.
+  Untick "Show in taskbar" to keep it out of the taskbar entirely.
 
 ## Download
 

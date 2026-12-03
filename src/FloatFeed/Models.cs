@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace FloatFeed
@@ -31,6 +32,12 @@ namespace FloatFeed
         public bool ShowInTaskbar { get; set; } = true;
         public bool ShowSummaries { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
+        public bool ShowDates { get; set; } = true;
+
+        // Colours as #RRGGBB
+        public string TextColor { get; set; } = "#F2F2F2";
+        public string AccentColor { get; set; } = "#5AA9FF";
+        public string BackgroundColor { get; set; } = "#14181F";
 
         // Window placement (NaN = let the app pick a default spot)
         public double Left { get; set; } = double.NaN;
@@ -62,31 +69,54 @@ namespace FloatFeed
 
         public bool HasSummary => !string.IsNullOrWhiteSpace(Summary);
 
+        /// <summary>Set from settings: also show the publish date/time, not just "3h ago".</summary>
+        public static bool ShowDate { get; set; } = true;
+
+        private static readonly CultureInfo En = CultureInfo.GetCultureInfo("en-GB");
+
         public string Meta
         {
             get
             {
-                string when = Published.HasValue ? Ago(Published.Value) : "";
-                return string.IsNullOrEmpty(when) ? Source : Source + "  ·  " + when;
+                var parts = new List<string> { Source };
+                if (Published.HasValue)
+                {
+                    if (ShowDate) parts.Add(DateText(Published.Value));
+                    string ago = Ago(Published.Value);
+                    if (!string.IsNullOrEmpty(ago)) parts.Add(ago);
+                }
+                return string.Join("  ·  ", parts);
             }
         }
 
         public string Tooltip => Published.HasValue
-            ? Title + "\n" + Published.Value.ToLocalTime().ToString("ddd d MMM yyyy HH:mm")
+            ? Title + "\n" + Published.Value.ToLocalTime().ToString("dddd d MMMM yyyy, HH:mm", En)
             : Title;
 
         // Re-raise so the "x min ago" text stays current between refreshes.
         public void RefreshTime() => OnChanged(nameof(Meta));
 
+        private static string DateText(DateTimeOffset t)
+        {
+            var local = t.ToLocalTime().DateTime;
+            var today = DateTime.Today;
+            string day;
+            if (local.Date == today) day = "Today";
+            else if (local.Date == today.AddDays(-1)) day = "Yesterday";
+            else if (local.Year == today.Year) day = local.ToString("ddd d MMM", En);
+            else day = local.ToString("d MMM yyyy", En);
+            return day + " " + local.ToString("HH:mm", En);
+        }
+
         private static string Ago(DateTimeOffset t)
         {
             var span = DateTimeOffset.Now - t;
-            if (span.TotalSeconds < 0) return "just now";
             if (span.TotalMinutes < 1) return "just now";
             if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes}m ago";
             if (span.TotalHours < 24) return $"{(int)span.TotalHours}h ago";
             if (span.TotalDays < 7) return $"{(int)span.TotalDays}d ago";
-            return t.ToLocalTime().ToString("d MMM yyyy");
+            // Older than a week: the date alone says enough.
+            return ShowDate ? "" : t.ToLocalTime().ToString("d MMM yyyy", En);
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;

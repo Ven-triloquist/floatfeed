@@ -12,7 +12,7 @@
 
     <!-- Flat icon-style button used in the header -->
     <Style x:Key="IconButton" TargetType="Button">
-      <Setter Property="Foreground" Value="{StaticResource Fg}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="Width" Value="28"/>
@@ -38,7 +38,7 @@
 
     <!-- Text button used in the settings panel -->
     <Style x:Key="TextButton" TargetType="Button">
-      <Setter Property="Foreground" Value="{StaticResource Fg}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
       <Setter Property="Background" Value="#335AA9FF"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="Padding" Value="10,4"/>
@@ -63,20 +63,20 @@
     </Style>
 
     <Style TargetType="TextBox">
-      <Setter Property="Foreground" Value="{StaticResource Fg}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
       <Setter Property="Background" Value="{StaticResource Field}"/>
       <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
-      <Setter Property="CaretBrush" Value="{StaticResource Fg}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Fg}"/>
       <Setter Property="Padding" Value="4,3"/>
     </Style>
 
     <Style TargetType="CheckBox">
-      <Setter Property="Foreground" Value="{StaticResource Fg}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
       <Setter Property="Margin" Value="0,3"/>
     </Style>
 
     <Style TargetType="TextBlock" x:Key="Label">
-      <Setter Property="Foreground" Value="{StaticResource FgDim}"/>
+      <Setter Property="Foreground" Value="{DynamicResource FgDim}"/>
       <Setter Property="Margin" Value="0,8,0,3"/>
     </Style>
 

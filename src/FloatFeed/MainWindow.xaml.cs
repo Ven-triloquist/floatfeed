@@ -26,6 +26,12 @@ namespace FloatFeed
         private readonly DispatcherTimer _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         private bool _refreshing;
         private DateTime? _lastUpdated;
+        private System.Windows.Forms.NotifyIcon? _tray;
+        private System.Windows.Forms.ToolStripMenuItem? _trayTopmost;
+
+        private static readonly string[] TextPresets = { "#F2F2F2", "#FFE9C7", "#B3E5FC", "#C8F7C5", "#FFD54F", "#1A1A1A" };
+        private static readonly string[] AccentPresets = { "#5AA9FF", "#FF8A65", "#81C784", "#BA68C8", "#FFD54F", "#F06292" };
+        private static readonly string[] BgPresets = { "#14181F", "#000000", "#0D2A4A", "#1E3326", "#2A1A3A", "#F4F4F4" };
 
         public MainWindow()
         {
@@ -33,8 +39,13 @@ namespace FloatFeed
             _s = SettingsStore.Load();
             _read = new HashSet<string>(_s.ReadLinks, StringComparer.OrdinalIgnoreCase);
 
+            BuildSwatches(TextSwatches, TextPresets, TextColorBox);
+            BuildSwatches(AccentSwatches, AccentPresets, AccentColorBox);
+            BuildSwatches(BgSwatches, BgPresets, BgColorBox);
+
             PlaceWindow();
             ApplyAppearance();
+            SetupTray();
 
             _refreshTimer.Tick += async (_, __) => await RefreshAsync();
             _clockTimer.Tick += (_, __) =>
@@ -73,28 +84,152 @@ namespace FloatFeed
             }
         }
 
+        private static Color ParseColor(string? hex, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return fallback;
+            string h = hex.Trim();
+            if (!h.StartsWith("#")) h = "#" + h;
+            try
+            {
+                var c = (Color)ColorConverter.ConvertFromString(h);
+                return Color.FromRgb(c.R, c.G, c.B);
+            }
+            catch (FormatException) { return fallback; }
+            catch (NotSupportedException) { return fallback; }
+        }
+
+        private static bool IsValidColor(string? hex)
+        {
+            var probe = Color.FromArgb(1, 1, 2, 3);
+            return ParseColor(hex, probe) != probe;
+        }
+
+        private static SolidColorBrush Frozen(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
         private void ApplyAppearance()
         {
+            var fg = ParseColor(_s.TextColor, Color.FromRgb(0xF2, 0xF2, 0xF2));
+            var accent = ParseColor(_s.AccentColor, Color.FromRgb(0x5A, 0xA9, 0xFF));
+            var bg = ParseColor(_s.BackgroundColor, Color.FromRgb(0x14, 0x18, 0x1F));
+
             byte alpha = (byte)Math.Round(Math.Clamp(_s.BackgroundOpacity, 0, 1) * 255);
             // Keep a 1/255 floor so the window still receives mouse input when "fully transparent".
             if (alpha == 0) alpha = 1;
-            Shell.Background = new SolidColorBrush(Color.FromArgb(alpha, 0x14, 0x18, 0x1F));
+            Shell.Background = Frozen(Color.FromArgb(alpha, bg.R, bg.G, bg.B));
+            // Settings overlay stays nearly opaque so it's always readable.
+            SettingsPanel.Background = Frozen(Color.FromArgb(0xF2, bg.R, bg.G, bg.B));
+
+            Resources["Fg"] = Frozen(fg);
+            Resources["FgDim"] = Frozen(Color.FromArgb(0xB8, fg.R, fg.G, fg.B));
+            Resources["Accent"] = Frozen(accent);
 
             Resources["FontMain"] = _s.FontSize;
             Resources["FontSmall"] = Math.Max(9, _s.FontSize - 2);
             Resources["SummaryVisibility"] = _s.ShowSummaries ? Visibility.Visible : Visibility.Collapsed;
 
+            if (Article.ShowDate != _s.ShowDates)
+            {
+                Article.ShowDate = _s.ShowDates;
+                foreach (var a in _all) a.RefreshTime();
+            }
+
             Topmost = _s.AlwaysOnTop;
             ShowInTaskbar = _s.ShowInTaskbar;
-            MinButton.Visibility = _s.ShowInTaskbar ? Visibility.Visible : Visibility.Collapsed;
+            MinButton.ToolTip = _s.ShowInTaskbar ? "Minimize" : "Hide to tray (click the tray icon to bring it back)";
             UpdatePinButton();
         }
 
         private void UpdatePinButton()
         {
-            PinButton.Content = Topmost ? "" : "";
+            PinButton.Content = Topmost ? "\uE718" : "\uE77A";
             PinButton.Foreground = Topmost ? (Brush)FindResource("Accent") : (Brush)FindResource("Fg");
             PinButton.ToolTip = Topmost ? "Always on top: ON (click to turn off)" : "Always on top: OFF (click to turn on)";
+            if (_trayTopmost != null) _trayTopmost.Checked = Topmost;
+        }
+
+        private void BuildSwatches(Panel panel, string[] presets, TextBox target)
+        {
+            foreach (var hex in presets)
+            {
+                var b = new Button
+                {
+                    Style = (Style)FindResource("Swatch"),
+                    Background = Frozen(ParseColor(hex, Colors.Gray)),
+                    ToolTip = hex,
+                    Tag = hex,
+                };
+                b.Click += (_, __) => target.Text = hex;
+                panel.Children.Add(b);
+            }
+        }
+
+        // ------------------------------------------------------------------- tray
+
+        private void SetupTray()
+        {
+            _tray = new System.Windows.Forms.NotifyIcon
+            {
+                Text = "FloatFeed",
+                Icon = LoadTrayIcon(),
+                Visible = true,
+            };
+
+            var menu = new System.Windows.Forms.ContextMenuStrip();
+            menu.Items.Add("Show / hide", null, (_, __) => ToggleVisible());
+            menu.Items.Add("Refresh now", null, async (_, __) => await RefreshAsync());
+            _trayTopmost = new System.Windows.Forms.ToolStripMenuItem("Always on top") { Checked = Topmost };
+            _trayTopmost.Click += (_, __) => Pin_Click(this, new RoutedEventArgs());
+            menu.Items.Add(_trayTopmost);
+            menu.Items.Add("Settings…", null, (_, __) =>
+            {
+                ShowFromTray();
+                if (SettingsPanel.Visibility != Visibility.Visible) Settings_Click(this, new RoutedEventArgs());
+            });
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            menu.Items.Add("Exit", null, (_, __) => Close());
+            _tray.ContextMenuStrip = menu;
+
+            _tray.MouseClick += (_, e) =>
+            {
+                if (e.Button == System.Windows.Forms.MouseButtons.Left) ToggleVisible();
+            };
+        }
+
+        private static System.Drawing.Icon LoadTrayIcon()
+        {
+            try
+            {
+                var res = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"));
+                if (res != null)
+                {
+                    using var s = res.Stream;
+                    var size = System.Windows.Forms.SystemInformation.SmallIconSize;
+                    return new System.Drawing.Icon(s, size.Width, size.Height);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Tray icon load failed: " + ex.Message);
+            }
+            return System.Drawing.SystemIcons.Application;
+        }
+
+        private void ToggleVisible()
+        {
+            if (IsVisible && WindowState != WindowState.Minimized) Hide();
+            else ShowFromTray();
+        }
+
+        private void ShowFromTray()
+        {
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
         }
 
         private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -124,6 +259,13 @@ namespace FloatFeed
                 _s.Height = Height;
             }
             Save();
+
+            if (_tray != null)
+            {
+                _tray.Visible = false;
+                _tray.Dispose();
+                _tray = null;
+            }
         }
 
         private void Save()
@@ -247,6 +389,12 @@ namespace FloatFeed
                 StatusText.ToolTip = null;
             }
             StatusText.Text = text;
+
+            if (_tray != null)
+            {
+                string tip = $"FloatFeed - {unread} unread";
+                _tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+            }
         }
 
         private static ScrollViewer? FindScrollViewer(DependencyObject root)
@@ -358,7 +506,12 @@ namespace FloatFeed
             Save();
         }
 
-        private void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+        private void Min_Click(object sender, RoutedEventArgs e)
+        {
+            // Without a taskbar button a minimized window has nowhere to go, so hide to the tray instead.
+            if (_s.ShowInTaskbar) WindowState = WindowState.Minimized;
+            else Hide();
+        }
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
@@ -411,6 +564,19 @@ namespace FloatFeed
         // --------------------------------------------------------------- settings
 
         private string _feedSnapshot = "";
+        private bool _loadingSettings;
+
+        private void ColorBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_loadingSettings || !IsLoaded || sender is not TextBox box) return;
+            string value = box.Text.Trim();
+            if (!IsValidColor(value)) return;   // wait until it's a full, valid colour
+            if (!value.StartsWith("#")) value = "#" + value;
+            if (box == TextColorBox) _s.TextColor = value;
+            else if (box == AccentColorBox) _s.AccentColor = value;
+            else if (box == BgColorBox) _s.BackgroundColor = value;
+            ApplyAppearance();
+        }
 
         private void Settings_Click(object sender, RoutedEventArgs e)
         {
@@ -427,7 +593,13 @@ namespace FloatFeed
             FontSlider.Value = _s.FontSize;
             TopmostBox.IsChecked = _s.AlwaysOnTop;
             SummaryBox.IsChecked = _s.ShowSummaries;
+            DatesBox.IsChecked = _s.ShowDates;
             TaskbarBox.IsChecked = _s.ShowInTaskbar;
+            _loadingSettings = true;
+            TextColorBox.Text = _s.TextColor;
+            AccentColorBox.Text = _s.AccentColor;
+            BgColorBox.Text = _s.BackgroundColor;
+            _loadingSettings = false;
             StartupBox.IsChecked = _s.StartWithWindows;
             AddFeedStatus.Text = "";
             NewFeedUrl.Text = "";
@@ -529,6 +701,7 @@ namespace FloatFeed
             if (int.TryParse(MaxBox.Text.Trim(), out int max) && max >= 10) _s.MaxArticles = Math.Min(max, 2000);
             _s.AlwaysOnTop = TopmostBox.IsChecked == true;
             _s.ShowSummaries = SummaryBox.IsChecked == true;
+            _s.ShowDates = DatesBox.IsChecked == true;
             _s.ShowInTaskbar = TaskbarBox.IsChecked == true;
 
             bool startup = StartupBox.IsChecked == true;
