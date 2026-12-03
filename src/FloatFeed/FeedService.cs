@@ -69,13 +69,16 @@ namespace FloatFeed
                 result.Title = Text(root, "title");
                 foreach (var e in Children(root, "entry"))
                 {
+                    string summary = Markup(e, "summary");
+                    string content = Markup(e, "content");
                     var a = new Article
                     {
                         Title = Clean(Text(e, "title")),
                         Link = AtomLink(e),
-                        Summary = Summarize(FirstNonEmpty(Text(e, "summary"), Text(e, "content"))),
+                        Summary = Summarize(FirstNonEmpty(summary, content)),
                         Published = ParseDate(FirstNonEmpty(Text(e, "published"), Text(e, "updated"))),
                     };
+                    Enrich(a, e, Longest(content, summary));
                     Add(result, a, feedUrl);
                 }
             }
@@ -97,13 +100,16 @@ namespace FloatFeed
                         if (guid != null && Uri.IsWellFormedUriString(guid.Value.Trim(), UriKind.Absolute))
                             link = guid.Value.Trim();
                     }
+                    string description = Text(it, "description");
+                    string encoded = Text(it, "encoded");
                     var a = new Article
                     {
                         Title = Clean(Text(it, "title")),
                         Link = link.Trim(),
-                        Summary = Summarize(FirstNonEmpty(Text(it, "description"), Text(it, "encoded"), Text(it, "summary"))),
+                        Summary = Summarize(FirstNonEmpty(description, encoded, Text(it, "summary"))),
                         Published = ParseDate(FirstNonEmpty(Text(it, "pubDate"), Text(it, "date"), Text(it, "published"), Text(it, "updated"))),
                     };
+                    Enrich(a, it, Longest(encoded, description));
                     Add(result, a, feedUrl);
                 }
             }
@@ -122,7 +128,113 @@ namespace FloatFeed
                 a.Link = abs.ToString();
             }
             a.SourceUrl = feedUrl;
+            if (!string.IsNullOrWhiteSpace(a.ImageUrl))
+            {
+                var baseUri = Uri.TryCreate(a.Link, UriKind.Absolute, out var l) ? l : new Uri(feedUrl);
+                a.ImageUrl = Uri.TryCreate(baseUri, a.ImageUrl, out var img) ? img.ToString() : "";
+            }
             r.Articles.Add(a);
+        }
+
+        // ---------- full content, preview, picture ----------
+
+        /// <summary>Feeds that carry at least this much text are shown straight from the feed in the reader.</summary>
+        private const int FullContentChars = 1000;
+        private const int PreviewChars = 900;
+
+        private static void Enrich(Article a, XElement item, string html)
+        {
+            a.ContentHtml = html ?? "";
+            string text = HtmlToText(a.ContentHtml);
+            a.HasFullContent = text.Length >= FullContentChars;
+            a.Preview = Truncate(text, PreviewChars);
+            a.ImageUrl = FindImage(item, a.ContentHtml);
+        }
+
+        /// <summary>Element content as markup: handles Atom type="xhtml" (child elements) as well as escaped HTML.</summary>
+        private static string Markup(XElement e, string localName)
+        {
+            var el = Children(e, localName).FirstOrDefault();
+            if (el == null) return "";
+            if (el.HasElements)
+            {
+                var inner = el.Elements().Count() == 1 && el.Elements().First().Name.LocalName == "div"
+                    ? el.Elements().First().Nodes()
+                    : el.Nodes();
+                return string.Concat(inner.Select(n => n.ToString(SaveOptions.DisableFormatting)));
+            }
+            return el.Value;
+        }
+
+        private static string Longest(params string[] values) =>
+            values.Where(v => !string.IsNullOrWhiteSpace(v)).OrderByDescending(v => v.Length).FirstOrDefault() ?? "";
+
+        private static readonly Regex ImgSrc = new Regex(@"<img\b[^>]*?\bsrc\s*=\s*[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static string FindImage(XElement item, string html)
+        {
+            // media:thumbnail (pick the widest), then media:content / enclosure images, then the first <img> in the body.
+            string best = "";
+            int bestWidth = -1;
+            foreach (var el in item.Descendants().Where(d => d.Name.LocalName.Equals("thumbnail", StringComparison.OrdinalIgnoreCase)))
+            {
+                string? url = (string?)el.Attribute("url");
+                if (string.IsNullOrWhiteSpace(url)) continue;
+                int.TryParse((string?)el.Attribute("width"), out int w);
+                if (w > bestWidth) { best = url; bestWidth = w; }
+            }
+            if (best.Length > 0) return best.Trim();
+
+            foreach (var el in item.Descendants())
+            {
+                string ln = el.Name.LocalName.ToLowerInvariant();
+                if (ln != "content" && ln != "enclosure") continue;
+                string? url = (string?)el.Attribute("url");
+                if (string.IsNullOrWhiteSpace(url)) continue;
+                string type = ((string?)el.Attribute("type") ?? "").ToLowerInvariant();
+                string medium = ((string?)el.Attribute("medium") ?? "").ToLowerInvariant();
+                if (medium == "image" || type.StartsWith("image/") ||
+                    Regex.IsMatch(url, @"\.(jpe?g|png|gif|webp)(\?|$)", RegexOptions.IgnoreCase))
+                    return url.Trim();
+            }
+
+            foreach (Match m in ImgSrc.Matches(html ?? ""))
+            {
+                // Skip 1x1 tracking pixels and feed-counter images.
+                if (Regex.IsMatch(m.Value, @"\b(width|height)\s*=\s*[""']?1[""'\s/>]", RegexOptions.IgnoreCase)) continue;
+                string src = WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
+                if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                    src.Contains("feedburner", StringComparison.OrdinalIgnoreCase) ||
+                    src.Contains("/pixel", StringComparison.OrdinalIgnoreCase)) continue;
+                return src;
+            }
+            return "";
+        }
+
+        private static readonly Regex BreakTags = new Regex(@"<\s*(br|/?p|/div|/li|/h[1-6]|/blockquote|/tr|/figcaption)\b[^>]*>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex LineSpaces = new Regex(@"[ \t\f\v ]+", RegexOptions.Compiled);
+
+        /// <summary>HTML to readable plain text, keeping paragraph breaks.</summary>
+        public static string HtmlToText(string html)
+        {
+            if (string.IsNullOrWhiteSpace(html)) return "";
+            string s = Blocks.Replace(html, " ");
+            s = BreakTags.Replace(s, "\n");
+            s = Tags.Replace(s, " ");
+            s = WebUtility.HtmlDecode(s);
+            var lines = s.Split('\n')
+                .Select(l => LineSpaces.Replace(l, " ").Trim())
+                .Where(l => l.Length > 0);
+            return string.Join("\n\n", lines);
+        }
+
+        private static string Truncate(string s, int max)
+        {
+            if (s.Length <= max) return s;
+            int cut = s.LastIndexOf(' ', max);
+            if (cut < max / 2) cut = max;
+            return s.Substring(0, cut).TrimEnd(',', '.', ';', ':', ' ', '\n') + "…";
         }
 
         private static IEnumerable<XElement> Children(XElement e, string localName) =>

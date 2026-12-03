@@ -98,6 +98,8 @@ namespace FloatFeed
             if (s.FontSize < 9 || s.FontSize > 24) s.FontSize = 13;
             if (s.Width < 220 || double.IsNaN(s.Width)) s.Width = 380;
             if (s.Height < 160 || double.IsNaN(s.Height)) s.Height = 520;
+            if (s.ReaderWidth < 320 || double.IsNaN(s.ReaderWidth)) s.ReaderWidth = 640;
+            if (s.ReaderHeight < 240 || double.IsNaN(s.ReaderHeight)) s.ReaderHeight = 760;
             return s;
         }
 

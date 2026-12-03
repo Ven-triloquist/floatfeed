@@ -28,6 +28,7 @@ namespace FloatFeed
         private DateTime? _lastUpdated;
         private System.Windows.Forms.NotifyIcon? _tray;
         private System.Windows.Forms.ToolStripMenuItem? _trayTopmost;
+        private ReaderWindow? _reader;
 
         private static readonly string[] TextPresets = { "#F2F2F2", "#FFE9C7", "#B3E5FC", "#C8F7C5", "#FFD54F", "#1A1A1A" };
         private static readonly string[] AccentPresets = { "#5AA9FF", "#FF8A65", "#81C784", "#BA68C8", "#FFD54F", "#F06292" };
@@ -53,6 +54,10 @@ namespace FloatFeed
                 foreach (var a in _all) a.RefreshTime();
                 UpdateStatus();
             };
+
+            // The reader panel follows the widget around while it's docked.
+            LocationChanged += (_, __) => { if (_reader?.IsVisible == true) _reader.DockTo(this); };
+            SizeChanged += (_, __) => { if (_reader?.IsVisible == true) _reader.DockTo(this); };
         }
 
         // ------------------------------------------------------------------ setup
@@ -127,6 +132,12 @@ namespace FloatFeed
             Resources["Fg"] = Frozen(fg);
             Resources["FgDim"] = Frozen(Color.FromArgb(0xB8, fg.R, fg.G, fg.B));
             Resources["Accent"] = Frozen(accent);
+            Resources["TipBg"] = Frozen(Color.FromArgb(0xF7, bg.R, bg.G, bg.B));
+            Resources["SelectedBg"] = Frozen(Color.FromArgb(0x40, accent.R, accent.G, accent.B));
+            Article.ClickHint = _s.OpenInReader
+                ? "Click to read in the side panel  ·  Ctrl+click opens your browser"
+                : "Click to open in your browser";
+            _reader?.ApplyTheme(fg, accent, bg, _s.FontSize, _s.AlwaysOnTop);
 
             Resources["FontMain"] = _s.FontSize;
             Resources["FontSmall"] = Math.Max(9, _s.FontSize - 2);
@@ -221,8 +232,14 @@ namespace FloatFeed
 
         private void ToggleVisible()
         {
-            if (IsVisible && WindowState != WindowState.Minimized) Hide();
+            if (IsVisible && WindowState != WindowState.Minimized) HideToTray();
             else ShowFromTray();
+        }
+
+        private void HideToTray()
+        {
+            if (_reader?.IsVisible == true) _reader.HideReader();
+            Hide();
         }
 
         private void ShowFromTray()
@@ -257,6 +274,11 @@ namespace FloatFeed
                 _s.Top = Top;
                 _s.Width = Width;
                 _s.Height = Height;
+            }
+            if (_reader != null)
+            {
+                _reader.CloseForGood();
+                _reader = null;
             }
             Save();
 
@@ -351,6 +373,10 @@ namespace FloatFeed
 
             ArticleList.ItemsSource = list;
 
+            // Keep the article that's open in the reader highlighted (and its prev/next working) after a refresh.
+            if (_reader?.IsVisible == true && _reader.Current is Article cur && !string.IsNullOrEmpty(cur.Link))
+                ArticleList.SelectedItem = list.FirstOrDefault(x => string.Equals(x.Link, cur.Link, StringComparison.OrdinalIgnoreCase));
+
             if (list.Count == 0)
             {
                 EmptyText.Text = _s.Feeds.Count == 0
@@ -412,10 +438,13 @@ namespace FloatFeed
 
         private void Article_Click(object sender, MouseButtonEventArgs e)
         {
-            if ((sender as FrameworkElement)?.DataContext is Article a) OpenArticle(a);
+            if ((sender as FrameworkElement)?.DataContext is not Article a) return;
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (_s.OpenInReader && !ctrl) OpenInReader(a);
+            else OpenInBrowser(a);
         }
 
-        private void OpenArticle(Article a)
+        private void OpenInBrowser(Article a)
         {
             if (string.IsNullOrWhiteSpace(a.Link)) return;
             try
@@ -428,6 +457,50 @@ namespace FloatFeed
                 return;
             }
             SetRead(a, true);
+            if (_reader?.IsVisible != true) ArticleList.SelectedItem = null;
+        }
+
+        // ------------------------------------------------------------- reader panel
+
+        private ReaderWindow Reader()
+        {
+            if (_reader == null)
+            {
+                _reader = new ReaderWindow(_s, Neighbour, OnReaderOpened, Save) { Owner = this };
+                _reader.IsVisibleChanged += (_, __) =>
+                {
+                    if (_reader != null && !_reader.IsVisible) ArticleList.SelectedItem = null;
+                };
+                ApplyAppearance();   // pushes colours, font size and topmost to the panel
+            }
+            return _reader;
+        }
+
+        private void OpenInReader(Article a)
+        {
+            var r = Reader();
+            if (!r.IsVisible) r.Docked = true;
+            r.DockTo(this);
+            r.Open(a);
+        }
+
+        private void OnReaderOpened(Article a)
+        {
+            SetRead(a, true);
+            ArticleList.SelectedItem = a;
+            ArticleList.ScrollIntoView(a);
+        }
+
+        /// <summary>The article before (-1) or after (+1) this one in the list as currently shown.</summary>
+        private Article? Neighbour(Article a, int dir)
+        {
+            if (ArticleList.ItemsSource is not List<Article> list) return null;
+            int i = list.IndexOf(a);
+            if (i < 0 && !string.IsNullOrEmpty(a.Link))
+                i = list.FindIndex(x => string.Equals(x.Link, a.Link, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) return null;
+            int j = i + dir;
+            return j >= 0 && j < list.Count ? list[j] : null;
         }
 
         private void SetRead(Article a, bool read)
@@ -457,7 +530,13 @@ namespace FloatFeed
         private void MenuOpen_Click(object sender, RoutedEventArgs e)
         {
             var a = MenuArticle(sender);
-            if (a != null) OpenArticle(a);
+            if (a != null) OpenInBrowser(a);
+        }
+
+        private void MenuRead_Click(object sender, RoutedEventArgs e)
+        {
+            var a = MenuArticle(sender);
+            if (a != null) OpenInReader(a);
         }
 
         private void MenuCopy_Click(object sender, RoutedEventArgs e)
@@ -501,6 +580,7 @@ namespace FloatFeed
         {
             _s.AlwaysOnTop = !_s.AlwaysOnTop;
             Topmost = _s.AlwaysOnTop;
+            if (_reader != null) _reader.Topmost = _s.AlwaysOnTop;
             TopmostBox.IsChecked = _s.AlwaysOnTop;
             UpdatePinButton();
             Save();
@@ -510,7 +590,7 @@ namespace FloatFeed
         {
             // Without a taskbar button a minimized window has nowhere to go, so hide to the tray instead.
             if (_s.ShowInTaskbar) WindowState = WindowState.Minimized;
-            else Hide();
+            else HideToTray();
         }
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
@@ -526,6 +606,13 @@ namespace FloatFeed
             {
                 e.Handled = true;
                 CloseSettings();
+            }
+            else if (e.Key == Key.Enter && SettingsPanel.Visibility != Visibility.Visible &&
+                     ArticleList.SelectedItem is Article sel)
+            {
+                e.Handled = true;
+                if (_s.OpenInReader && (Keyboard.Modifiers & ModifierKeys.Control) == 0) OpenInReader(sel);
+                else OpenInBrowser(sel);
             }
         }
 
@@ -594,6 +681,7 @@ namespace FloatFeed
             TopmostBox.IsChecked = _s.AlwaysOnTop;
             SummaryBox.IsChecked = _s.ShowSummaries;
             DatesBox.IsChecked = _s.ShowDates;
+            ReaderBox.IsChecked = _s.OpenInReader;
             TaskbarBox.IsChecked = _s.ShowInTaskbar;
             _loadingSettings = true;
             TextColorBox.Text = _s.TextColor;
@@ -702,6 +790,7 @@ namespace FloatFeed
             _s.AlwaysOnTop = TopmostBox.IsChecked == true;
             _s.ShowSummaries = SummaryBox.IsChecked == true;
             _s.ShowDates = DatesBox.IsChecked == true;
+            _s.OpenInReader = ReaderBox.IsChecked == true;
             _s.ShowInTaskbar = TaskbarBox.IsChecked == true;
 
             bool startup = StartupBox.IsChecked == true;

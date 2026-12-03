@@ -20,6 +20,45 @@
     <sys:Double x:Key="FontMain">13</sys:Double>
     <sys:Double x:Key="FontSmall">11</sys:Double>
     <Visibility x:Key="SummaryVisibility">Visible</Visibility>
+    <SolidColorBrush x:Key="TipBg" Color="#F714181F"/>
+    <SolidColorBrush x:Key="SelectedBg" Color="#405AA9FF"/>
+
+    <!-- Hover card with a longer preview -->
+    <Style x:Key="PreviewTip" TargetType="ToolTip">
+      <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+      <Setter Property="FontFamily" Value="Segoe UI"/>
+      <Setter Property="FontSize" Value="{DynamicResource FontMain}"/>
+      <Setter Property="Placement" Value="Left"/>
+      <Setter Property="HorizontalOffset" Value="-14"/>
+      <Setter Property="HasDropShadow" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToolTip">
+            <Border Background="{DynamicResource TipBg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                    CornerRadius="8" Padding="12,10,12,10">
+              <ContentPresenter/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="TipImage" TargetType="Border">
+      <Setter Property="Margin" Value="0,0,0,8"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding HasImage}" Value="False">
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="TipPreview" TargetType="TextBlock">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding HasPreview}" Value="False">
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
 
     <!-- Round colour chip used in the colour pickers -->
     <Style x:Key="Swatch" TargetType="Button">
@@ -44,6 +83,7 @@
     </Style>
 
     <ContextMenu x:Key="ArticleMenu" x:Shared="False">
+      <MenuItem Header="Read in side panel" Click="MenuRead_Click"/>
       <MenuItem Header="Open in browser" Click="MenuOpen_Click"/>
       <MenuItem Header="Copy link" Click="MenuCopy_Click"/>
       <MenuItem Header="Toggle read / unread" Click="MenuToggleRead_Click"/>
@@ -54,7 +94,6 @@
     <Style x:Key="ArticleItem" TargetType="ListBoxItem">
       <Setter Property="ContextMenu" Value="{StaticResource ArticleMenu}"/>
       <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="ToolTip" Value="{Binding Tooltip}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
@@ -64,6 +103,9 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="bd" Property="Background" Value="{StaticResource Hover}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SelectedBg}"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -134,7 +176,27 @@
                Padding="0,0,2,0">
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <StackPanel Margin="8,6,8,7">
+            <StackPanel Margin="8,6,8,7" Background="Transparent"
+                        ToolTipService.InitialShowDelay="700" ToolTipService.ShowDuration="120000"
+                        ToolTipService.BetweenShowDelay="300">
+              <StackPanel.ToolTip>
+                <ToolTip Style="{StaticResource PreviewTip}">
+                  <StackPanel Width="380">
+                    <Border Style="{StaticResource TipImage}" CornerRadius="4" ClipToBounds="True">
+                      <Image Source="{Binding Thumb}" Stretch="Uniform" StretchDirection="DownOnly"
+                             MaxHeight="210" HorizontalAlignment="Left"/>
+                    </Border>
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding TipMeta}" Foreground="{DynamicResource Accent}" TextWrapping="Wrap"
+                               FontSize="{DynamicResource FontSmall}" Margin="0,3,0,0"/>
+                    <TextBlock Text="{Binding Preview}" Style="{StaticResource TipPreview}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource Fg}" FontSize="{DynamicResource FontSmall}"
+                               Margin="0,8,0,0"/>
+                    <TextBlock Text="{Binding TipHint}" Foreground="{DynamicResource FgDim}" FontStyle="Italic"
+                               FontSize="{DynamicResource FontSmall}" Margin="0,8,0,0"/>
+                  </StackPanel>
+                </ToolTip>
+              </StackPanel.ToolTip>
               <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"
                          Foreground="{DynamicResource Fg}" Opacity="{Binding TitleOpacity}"/>
               <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Margin="0,2,0,0"
@@ -247,6 +309,7 @@
                 <CheckBox x:Name="TopmostBox" Content="Always on top"/>
                 <CheckBox x:Name="SummaryBox" Content="Show article summaries"/>
                 <CheckBox x:Name="DatesBox" Content="Show publish date and time"/>
+                <CheckBox x:Name="ReaderBox" Content="Open articles in the side reader (Ctrl+click opens the browser)"/>
                 <CheckBox x:Name="TaskbarBox" Content="Show in taskbar (the tray icon is always there)"/>
                 <CheckBox x:Name="StartupBox" Content="Start with Windows"/>
               </StackPanel>

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace FloatFeed
 {
@@ -34,6 +36,12 @@ namespace FloatFeed
         public bool StartWithWindows { get; set; } = false;
         public bool ShowDates { get; set; } = true;
 
+        // Reader panel
+        public bool OpenInReader { get; set; } = true;   // click opens the side panel (Ctrl+click = browser)
+        public bool ReaderView { get; set; } = true;     // simplified "reader view" instead of the original page
+        public double ReaderWidth { get; set; } = 640;
+        public double ReaderHeight { get; set; } = 760;
+
         // Colours as #RRGGBB
         public string TextColor { get; set; } = "#F2F2F2";
         public string AccentColor { get; set; } = "#5AA9FF";
@@ -57,6 +65,78 @@ namespace FloatFeed
         public string Source { get; set; } = "";
         public string SourceUrl { get; set; } = "";
         public DateTimeOffset? Published { get; set; }
+
+        /// <summary>Full HTML body from the feed (content:encoded / atom content / description).</summary>
+        public string ContentHtml { get; set; } = "";
+        /// <summary>Longer plain-text preview for the hover card.</summary>
+        public string Preview { get; set; } = "";
+        public string ImageUrl { get; set; } = "";
+        /// <summary>True when the feed carries the whole article, so the reader can show it without loading the page.</summary>
+        public bool HasFullContent { get; set; }
+
+        public bool HasPreview => !string.IsNullOrWhiteSpace(Preview);
+        public bool HasImage => !string.IsNullOrWhiteSpace(ImageUrl);
+
+        /// <summary>Set from settings: what clicking does, shown at the bottom of the hover card.</summary>
+        public static string ClickHint { get; set; } = "Click to read  ·  Ctrl+click opens in your browser";
+        public string TipHint => ClickHint;
+
+        public string FullDate => Published.HasValue
+            ? Published.Value.ToLocalTime().ToString("dddd d MMMM yyyy, HH:mm", En)
+            : "";
+
+        public string TipMeta
+        {
+            get
+            {
+                var parts = new List<string> { Source };
+                if (Published.HasValue)
+                {
+                    parts.Add(FullDate);
+                    string ago = Ago(Published.Value);
+                    if (!string.IsNullOrEmpty(ago)) parts.Add(ago);
+                }
+                return string.Join("  ·  ", parts);
+            }
+        }
+
+        private ImageSource? _thumb;
+        private bool _thumbTried;
+
+        /// <summary>Lazily downloaded picture for the hover card (only fetched when first shown).</summary>
+        public ImageSource? Thumb
+        {
+            get
+            {
+                if (!_thumbTried)
+                {
+                    _thumbTried = true;
+                    _thumb = MakeThumb(ImageUrl);
+                }
+                return _thumb;
+            }
+        }
+
+        private static ImageSource? MakeThumb(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https"))
+                return null;
+            try
+            {
+                var b = new BitmapImage();
+                b.BeginInit();
+                b.UriSource = u;
+                b.DecodePixelWidth = 640;
+                b.CacheOption = BitmapCacheOption.OnLoad;
+                b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                b.EndInit();
+                return b;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
 
         private bool _isRead;
         public bool IsRead
@@ -94,7 +174,11 @@ namespace FloatFeed
             : Title;
 
         // Re-raise so the "x min ago" text stays current between refreshes.
-        public void RefreshTime() => OnChanged(nameof(Meta));
+        public void RefreshTime()
+        {
+            OnChanged(nameof(Meta));
+            OnChanged(nameof(TipMeta));
+        }
 
         private static string DateText(DateTimeOffset t)
         {

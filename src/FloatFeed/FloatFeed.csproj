@@ -22,4 +22,9 @@
     <Resource Include="app.ico" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Reader side panel: renders pages with Microsoft Edge WebView2 (built into Windows 11) -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
+  </ItemGroup>
+
 </Project>
