@@ -40,6 +40,7 @@ namespace FloatFeed
         private bool _pendingExtract;       // page is loading hidden, simplify it when done
         private bool _awaitingNavStart;
         private ulong _pendingNavId;
+        private int _webSteps;              // pages the user clicked through from the article (for Back)
         private readonly DispatcherTimer _extractTimeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
 
         private bool _positioning;
@@ -117,12 +118,22 @@ namespace FloatFeed
             Background = Frozen(bg);
             Topmost = topmost;
 
-            Web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, bg.R, bg.G, bg.B);
+            SetPageBackground(readerPage: _inReaderDoc || !IsVisible);
             ApplyColorScheme();
             UpdateButtons();
 
             if (changed && IsVisible && _inReaderDoc && _article != null && _lastDocBody != null)
                 ShowReaderDoc(_article, _lastDocBody, _lastDocExtracted);
+        }
+
+        /// <summary>
+        /// Our reader page uses the theme colour; real web pages get white, like a normal browser,
+        /// because many sites don't paint a background and would otherwise show dark text on dark.
+        /// </summary>
+        private void SetPageBackground(bool readerPage)
+        {
+            var c = readerPage ? _bg : Colors.White;
+            Web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, c.R, c.G, c.B);
         }
 
         private void ApplyColorScheme()
@@ -289,6 +300,8 @@ namespace FloatFeed
         {
             _inReaderDoc = false;
             _lastDocBody = null;
+            _webSteps = 0;
+            SetPageBackground(readerPage: false);
             SetWebVisible(visible);
             if (visible) SetStatus("Loading…");
             try
@@ -341,6 +354,13 @@ namespace FloatFeed
         private static readonly Regex ScriptOrStyle = new Regex(@"<(script|style|noscript)\b[^>]*>.*?</\1\s*>",
             RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
 
+        // "Follow this topic / author" boxes some feeds (e.g. The Verge) put in front of the article.
+        private static readonly Regex FollowBoxes = new Regex(
+            @"<li\b[^>]*>(?:(?!</li>).)*?Posts (?:from|by) this (?:topic|author) will be added to your daily email digest(?:(?!</li>).)*?</li>",
+            RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        private static readonly Regex EmptyLists = new Regex(@"<(ul|ol)\b[^>]*>\s*</\1>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
         private static string Css(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
         private void ShowReaderDoc(Article a, string bodyHtml, bool extracted)
@@ -356,6 +376,8 @@ namespace FloatFeed
                 body = string.Concat(Array.ConvertAll(paras, p => "<p>" + WebUtility.HtmlEncode(p.Trim()) + "</p>"));
             }
             body = ScriptOrStyle.Replace(body, "");
+            body = FollowBoxes.Replace(body, "");
+            body = EmptyLists.Replace(body, "");
 
             string hero = a.HasImage && body.IndexOf("<img", StringComparison.OrdinalIgnoreCase) < 0
                 ? $"<img class=\"hero\" src=\"{WebUtility.HtmlEncode(a.ImageUrl)}\" alt=\"\">"
@@ -413,6 +435,7 @@ namespace FloatFeed
             }
 
             _inReaderDoc = true;
+            SetPageBackground(readerPage: true);
             SetWebVisible(true);
             try
             {
@@ -574,6 +597,14 @@ namespace FloatFeed
                     _pendingNavId = e.NavigationId;
                     _awaitingNavStart = false;
                 }
+                else if (!_inReaderDoc && e.IsUserInitiated && e.NavigationKind == CoreWebView2NavigationKind.NewDocument)
+                {
+                    _webSteps++;
+                }
+                else if (e.NavigationKind == CoreWebView2NavigationKind.BackOrForward && _webSteps > 0)
+                {
+                    _webSteps--;
+                }
                 _inReaderDoc = false;
                 _lastDocBody = null;
                 if (!_pendingExtract) SetStatus("Loading…");
@@ -646,13 +677,8 @@ namespace FloatFeed
             SetEnabled(PrevButton, _article != null && _neighbour(_article, -1) != null);
             SetEnabled(NextButton, _article != null && _neighbour(_article, +1) != null);
 
-            bool canBack = false;
-            if (_webReady && Web.CoreWebView2 != null && !_inReaderDoc && _article != null)
-            {
-                string src = Web.CoreWebView2.Source ?? "";
-                canBack = Web.CoreWebView2.CanGoBack && IsWebLink(src) &&
-                          !string.Equals(src.TrimEnd('/'), _article.Link.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-            }
+            bool canBack = _webReady && Web.CoreWebView2 != null && !_inReaderDoc && _article != null &&
+                           _webSteps > 0 && Web.CoreWebView2.CanGoBack;
             BackButton.Visibility = canBack ? Visibility.Visible : Visibility.Collapsed;
 
             ReaderButton.Foreground = _s.ReaderView ? (Brush)FindResource("Accent") : (Brush)FindResource("Fg");
