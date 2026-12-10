@@ -249,10 +249,14 @@ namespace FloatFeed
                 return;
             }
             if (e.ButtonState != MouseButtonState.Pressed) return;
-            double l = Left, t = Top;
+            // Compare real screen positions: WPF's Left/Top can lag behind after DockTo moves the window.
+            var me = new WindowInteropHelper(this).Handle;
+            if (!GetWindowRect(me, out var before)) return;
             try { DragMove(); } catch (InvalidOperationException) { return; }
+            if (!GetWindowRect(me, out var after)) return;
             // A click with a slight wobble shouldn't count as "I moved it myself".
-            if (Math.Abs(Left - l) > 12 || Math.Abs(Top - t) > 12) Docked = false;
+            double limit = 12 * ScaleOf(me, this);
+            if (Math.Abs(after.Left - before.Left) > limit || Math.Abs(after.Top - before.Top) > limit) Docked = false;
             else if (Owner != null) DockTo(Owner);
         }
 
@@ -269,7 +273,7 @@ namespace FloatFeed
                 Show();
                 // Windows can still adjust a window as it first appears; settle the position once it's up.
                 if (Docked && Owner != null)
-                    Dispatcher.BeginInvoke(new Action(() => { if (Owner != null) DockTo(Owner); }), DispatcherPriority.Loaded);
+                    _ = Dispatcher.BeginInvoke(new Action(() => { if (Owner != null) DockTo(Owner); }), DispatcherPriority.Loaded);
             }
             Activate();
 
