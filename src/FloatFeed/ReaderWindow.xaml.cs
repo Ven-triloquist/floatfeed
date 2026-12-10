@@ -151,40 +151,69 @@ namespace FloatFeed
 
         // ------------------------------------------------------------ docking
 
+        // Docking works in physical screen pixels (straight from Windows), so display scaling
+        // such as 125% or 150% can't put the panel in the wrong place.
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        private const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+        private double _dockW, _dockH;   // size (DIPs) DockTo last picked, so it isn't saved as the user's choice
+
+        private static double ScaleOf(IntPtr hwnd, Visual fallback)
+        {
+            try
+            {
+                uint d = GetDpiForWindow(hwnd);
+                if (d > 0) return d / 96.0;
+            }
+            catch (EntryPointNotFoundException) { }
+            return VisualTreeHelper.GetDpi(fallback).DpiScaleX;
+        }
+
         /// <summary>Place the panel beside the main window, on whichever side has more room.</summary>
         public void DockTo(Window main)
         {
             if (!Docked) return;
-            var hwnd = new WindowInteropHelper(main).Handle;
-            if (hwnd == IntPtr.Zero) return;
+            var mainHwnd = new WindowInteropHelper(main).Handle;
+            if (mainHwnd == IntPtr.Zero || !GetWindowRect(mainHwnd, out var mr)) return;
+            var me = new WindowInteropHelper(this).EnsureHandle();
 
-            var dpi = VisualTreeHelper.GetDpi(main);
-            var px = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
-            var wa = new Rect(px.Left / dpi.DpiScaleX, px.Top / dpi.DpiScaleY,
-                              px.Width / dpi.DpiScaleX, px.Height / dpi.DpiScaleY);
+            var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (!GetMonitorInfo(MonitorFromWindow(mainHwnd, 2 /* nearest */), ref info)) return;
+            var wa = info.rcWork;
 
-            const double gap = 8;
-            double mainW = main.ActualWidth > 0 ? main.ActualWidth : main.Width;
-            double w = Math.Max(MinWidth, _s.ReaderWidth);
-            double h = Math.Min(Math.Max(MinHeight, _s.ReaderHeight), wa.Height);
+            double scale = ScaleOf(mainHwnd, main);
+            int gap = (int)Math.Round(8 * scale);
+            int minW = (int)Math.Round(MinWidth * scale);
+            int w = (int)Math.Round(Math.Max(MinWidth, _s.ReaderWidth) * scale);
+            int h = Math.Min((int)Math.Round(Math.Max(MinHeight, _s.ReaderHeight) * scale), wa.Bottom - wa.Top);
 
-            double spaceLeft = main.Left - gap - wa.Left;
-            double spaceRight = wa.Right - (main.Left + mainW) - gap;
+            int spaceLeft = mr.Left - gap - wa.Left;
+            int spaceRight = wa.Right - mr.Right - gap;
             bool onLeft = spaceLeft >= spaceRight;
-            double space = Math.Max(spaceLeft, spaceRight);
-            if (w > space && space >= MinWidth) w = space;
+            int space = Math.Max(spaceLeft, spaceRight);
+            if (w > space && space >= minW) w = space;
 
-            double left = onLeft ? main.Left - gap - w : main.Left + mainW + gap;
-            left = Math.Max(wa.Left, Math.Min(left, wa.Right - w));
-            double top = Math.Max(wa.Top, Math.Min(main.Top, wa.Bottom - h));
+            int x = onLeft ? mr.Left - gap - w : mr.Right + gap;
+            x = Math.Max(wa.Left, Math.Min(x, wa.Right - w));
+            int y = Math.Max(wa.Top, Math.Min(mr.Top, wa.Bottom - h));
 
+            _dockW = w / scale;
+            _dockH = h / scale;
             _positioning = true;
             try
             {
-                Width = w;
-                Height = h;
-                Left = left;
-                Top = top;
+                SetWindowPos(me, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             finally
             {
@@ -192,10 +221,21 @@ namespace FloatFeed
             }
         }
 
+        /// <summary>True when the panel covers part of the main window.</summary>
+        public bool Overlaps(Window main)
+        {
+            var a = new WindowInteropHelper(main).Handle;
+            var b = new WindowInteropHelper(this).Handle;
+            if (a == IntPtr.Zero || b == IntPtr.Zero) return false;
+            if (!GetWindowRect(a, out var ra) || !GetWindowRect(b, out var rb)) return false;
+            return ra.Left < rb.Right && rb.Left < ra.Right && ra.Top < rb.Bottom && rb.Top < ra.Bottom;
+        }
+
         private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
         {
             // Only remember sizes the user drags to, not the ones DockTo picks to fit the screen.
             if (_positioning || !IsVisible || Mouse.LeftButton != MouseButtonState.Pressed) return;
+            if (Math.Abs(ActualWidth - _dockW) < 2 && Math.Abs(ActualHeight - _dockH) < 2) return;
             _s.ReaderWidth = Math.Round(ActualWidth);
             _s.ReaderHeight = Math.Round(ActualHeight);
         }
@@ -211,7 +251,9 @@ namespace FloatFeed
             if (e.ButtonState != MouseButtonState.Pressed) return;
             double l = Left, t = Top;
             try { DragMove(); } catch (InvalidOperationException) { return; }
-            if (Math.Abs(Left - l) > 2 || Math.Abs(Top - t) > 2) Docked = false;
+            // A click with a slight wobble shouldn't count as "I moved it myself".
+            if (Math.Abs(Left - l) > 12 || Math.Abs(Top - t) > 12) Docked = false;
+            else if (Owner != null) DockTo(Owner);
         }
 
         // ------------------------------------------------------------ opening articles
@@ -222,7 +264,13 @@ namespace FloatFeed
             _onOpened(a);
             UpdateHeader();
             UpdateButtons();
-            if (!IsVisible) Show();
+            if (!IsVisible)
+            {
+                Show();
+                // Windows can still adjust a window as it first appears; settle the position once it's up.
+                if (Docked && Owner != null)
+                    Dispatcher.BeginInvoke(new Action(() => { if (Owner != null) DockTo(Owner); }), DispatcherPriority.Loaded);
+            }
             Activate();
 
             _init ??= InitWebAsync();

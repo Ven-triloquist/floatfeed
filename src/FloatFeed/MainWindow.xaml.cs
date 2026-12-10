@@ -479,7 +479,8 @@ namespace FloatFeed
         private void OpenInReader(Article a)
         {
             var r = Reader();
-            if (!r.IsVisible) r.Docked = true;
+            // Re-dock when opening fresh, or when the panel has ended up on top of the widget.
+            if (!r.IsVisible || r.Overlaps(this)) r.Docked = true;
             r.DockTo(this);
             r.Open(a);
         }
