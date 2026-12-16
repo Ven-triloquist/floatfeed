@@ -25,9 +25,12 @@
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
 
-      <!-- Header: drag to move (undocks), double-click to dock again -->
+      <!-- Header: anchored (default) = drag moves the widget and panel together;
+           otherwise drag to move the panel on its own (undocks), double-click to dock again -->
       <Border Grid.Row="0" Background="#01000000" Padding="4,6,0,6" BorderThickness="0,0,0,1"
-              BorderBrush="{StaticResource Line}" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+              BorderBrush="{StaticResource Line}" MouseLeftButtonDown="Header_MouseLeftButtonDown"
+              MouseMove="Header_MouseMove" MouseLeftButtonUp="Header_MouseLeftButtonUp"
+              LostMouseCapture="Header_LostMouseCapture">
         <DockPanel LastChildFill="True">
           <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="PrevButton" Style="{StaticResource IconButton}" Content="&#xE70E;"

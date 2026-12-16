@@ -683,6 +683,7 @@ namespace FloatFeed
             SummaryBox.IsChecked = _s.ShowSummaries;
             DatesBox.IsChecked = _s.ShowDates;
             ReaderBox.IsChecked = _s.OpenInReader;
+            AnchorBox.IsChecked = _s.AnchorReader;
             TaskbarBox.IsChecked = _s.ShowInTaskbar;
             _loadingSettings = true;
             TextColorBox.Text = _s.TextColor;
@@ -792,6 +793,12 @@ namespace FloatFeed
             _s.ShowSummaries = SummaryBox.IsChecked == true;
             _s.ShowDates = DatesBox.IsChecked == true;
             _s.OpenInReader = ReaderBox.IsChecked == true;
+            _s.AnchorReader = AnchorBox.IsChecked == true;
+            if (_s.AnchorReader && _reader != null)
+            {
+                _reader.Docked = true;
+                if (_reader.IsVisible) _reader.DockTo(this);
+            }
             _s.ShowInTaskbar = TaskbarBox.IsChecked == true;
 
             bool startup = StartupBox.IsChecked == true;

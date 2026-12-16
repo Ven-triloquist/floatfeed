@@ -91,6 +91,18 @@ namespace FloatFeed
                 DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
             }
             catch (Exception) { /* not supported */ }
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+        }
+
+        private const int WM_EXITSIZEMOVE = 0x0232;
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            // After the user resizes an anchored panel (say from the edge next to the widget),
+            // put it back beside the widget at its new size.
+            if (msg == WM_EXITSIZEMOVE && _s.AnchorReader && Owner != null)
+                _ = Dispatcher.BeginInvoke(new Action(() => { if (Owner != null) DockTo(Owner); }), DispatcherPriority.Background);
+            return IntPtr.Zero;
         }
 
         [DllImport("dwmapi.dll")]
@@ -168,6 +180,17 @@ namespace FloatFeed
 
         private const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
         private double _dockW, _dockH;   // size (DIPs) DockTo last picked, so it isn't saved as the user's choice
+        private int _side;               // side of the widget the panel sits on: -1 left, +1 right, 0 not chosen yet
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X, Y; }
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+        private const uint SWP_NOSIZE = 0x0001;
+
+        // Dragging the header of an anchored panel moves the widget; the panel follows it.
+        private bool _dragging;
+        private POINT _dragFrom;
+        private RECT _ownerFrom;
 
         private static double ScaleOf(IntPtr hwnd, Visual fallback)
         {
@@ -200,7 +223,13 @@ namespace FloatFeed
 
             int spaceLeft = mr.Left - gap - wa.Left;
             int spaceRight = wa.Right - mr.Right - gap;
-            bool onLeft = spaceLeft >= spaceRight;
+            // Stay on the side the panel is already on while it still fits there, so it doesn't
+            // jump across when the widget is moved past the middle of the screen.
+            bool onLeft;
+            if (_side < 0 && spaceLeft >= minW) onLeft = true;
+            else if (_side > 0 && spaceRight >= minW) onLeft = false;
+            else onLeft = spaceLeft >= spaceRight;
+            _side = onLeft ? -1 : 1;
             int space = Math.Max(spaceLeft, spaceRight);
             if (w > space && space >= minW) w = space;
 
@@ -249,6 +278,19 @@ namespace FloatFeed
                 return;
             }
             if (e.ButtonState != MouseButtonState.Pressed) return;
+
+            if (_s.AnchorReader)
+            {
+                // Anchored: never pull the panel loose. Move the widget instead and the panel comes along.
+                Docked = true;
+                if (Owner == null || sender is not UIElement header) return;
+                var ownerHwnd = new WindowInteropHelper(Owner).Handle;
+                if (ownerHwnd == IntPtr.Zero || !GetCursorPos(out _dragFrom) || !GetWindowRect(ownerHwnd, out _ownerFrom)) return;
+                _dragging = header.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+
             // Compare real screen positions: WPF's Left/Top can lag behind after DockTo moves the window.
             var me = new WindowInteropHelper(this).Handle;
             if (!GetWindowRect(me, out var before)) return;
@@ -258,6 +300,30 @@ namespace FloatFeed
             double limit = 12 * ScaleOf(me, this);
             if (Math.Abs(after.Left - before.Left) > limit || Math.Abs(after.Top - before.Top) > limit) Docked = false;
             else if (Owner != null) DockTo(Owner);
+        }
+
+        private void Header_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_dragging || Owner == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { EndHeaderDrag(sender); return; }
+            var ownerHwnd = new WindowInteropHelper(Owner).Handle;
+            if (ownerHwnd == IntPtr.Zero || !GetCursorPos(out var p)) return;
+            // Physical pixels throughout; moving the widget fires its LocationChanged, which re-docks this panel.
+            SetWindowPos(ownerHwnd, IntPtr.Zero,
+                         _ownerFrom.Left + (p.X - _dragFrom.X), _ownerFrom.Top + (p.Y - _dragFrom.Y),
+                         0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        private void Header_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => EndHeaderDrag(sender);
+
+        private void Header_LostMouseCapture(object sender, MouseEventArgs e) => _dragging = false;
+
+        private void EndHeaderDrag(object sender)
+        {
+            if (!_dragging) return;
+            _dragging = false;
+            (sender as UIElement)?.ReleaseMouseCapture();
+            if (Owner != null) DockTo(Owner);
         }
 
         // ------------------------------------------------------------ opening articles

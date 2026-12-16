@@ -16,7 +16,9 @@ A small floating, see-through RSS/Atom reader widget for Windows.
     article it shows instantly; otherwise the page is loaded and simplified.
   - Turn reader view off to see the **original web page** inside the panel.
   - Previous/next article (`Alt+Up` / `Alt+Down`), copy link, open in browser, `Esc` to close.
-  - Drag its header to move it on its own; double-click the header to dock it again. Resize from any edge.
+  - The panel is **anchored** to the widget: it stays on the same side, dragging its header moves the widget
+    and panel together, and after you resize it from any edge it settles back beside the widget.
+    Untick "Keep the side reader attached" in settings to drag it loose instead (double-click its header to dock it again).
 - Read articles are dimmed. Right-click an article for read in panel / open in browser / copy link / mark read.
 - Auto-refresh (default every 15 min), `F5` to refresh now, and a feed filter at the top left.
 - **Tray icon**: click it to show/hide the widget; right-click for refresh, always-on-top, settings and exit.

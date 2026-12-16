@@ -39,6 +39,7 @@ namespace FloatFeed
         // Reader panel
         public bool OpenInReader { get; set; } = true;   // click opens the side panel (Ctrl+click = browser)
         public bool ReaderView { get; set; } = true;     // simplified "reader view" instead of the original page
+        public bool AnchorReader { get; set; } = true;   // panel stays attached: dragging its header moves the widget too
         public double ReaderWidth { get; set; } = 640;
         public double ReaderHeight { get; set; } = 760;
 

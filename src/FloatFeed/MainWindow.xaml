@@ -310,6 +310,7 @@
                 <CheckBox x:Name="SummaryBox" Content="Show article summaries"/>
                 <CheckBox x:Name="DatesBox" Content="Show publish date and time"/>
                 <CheckBox x:Name="ReaderBox" Content="Open articles in the side reader (Ctrl+click opens the browser)"/>
+                <CheckBox x:Name="AnchorBox" Content="Keep the side reader attached to the widget (dragging either one moves both)"/>
                 <CheckBox x:Name="TaskbarBox" Content="Show in taskbar (the tray icon is always there)"/>
                 <CheckBox x:Name="StartupBox" Content="Start with Windows"/>
               </StackPanel>
