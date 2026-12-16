@@ -242,6 +242,9 @@ namespace FloatFeed
             Hide();
         }
 
+        /// <summary>Called when FloatFeed is started again while already running.</summary>
+        public void BringToFront() => ShowFromTray();
+
         private void ShowFromTray()
         {
             Show();
