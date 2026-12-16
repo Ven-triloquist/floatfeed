@@ -32,6 +32,16 @@ Grab the latest `FloatFeed.exe` from the **Releases** page of this repo. Put it 
 Windows SmartScreen may say "Windows protected your PC" because the exe isn't code-signed.
 Click **More info → Run anyway**.
 
+## Updates
+
+FloatFeed checks this repo's latest GitHub release shortly after it starts and then every 12 hours
+(untick "Check for updates automatically" in settings to stop that; **Check now** still works).
+When a newer version is out, a banner appears at the bottom of the widget. Click it to open the
+Updates section in settings, then **Download and install**: the new `FloatFeed.exe` downloads in the
+background, is checked against the release's SHA-256 checksum, replaces the old exe in the same folder
+and restarts. Nothing is left behind: the old exe is deleted when the new one starts. If FloatFeed's
+folder isn't writable, the update stops and nothing changes. The x on the banner hides it until the next version.
+
 ## Settings
 
 Settings are saved in `FloatFeed.settings.json` **next to the exe**, so you can carry the folder

@@ -256,6 +256,7 @@ namespace FloatFeed
             UpdateFilterText();
             RestartRefreshTimer();
             _clockTimer.Start();
+            StartUpdateChecks();
             await RefreshAsync();
         }
 
@@ -684,6 +685,8 @@ namespace FloatFeed
             DatesBox.IsChecked = _s.ShowDates;
             ReaderBox.IsChecked = _s.OpenInReader;
             AnchorBox.IsChecked = _s.AnchorReader;
+            AutoUpdateBox.IsChecked = _s.AutoCheckUpdates;
+            ShowUpdateState();
             TaskbarBox.IsChecked = _s.ShowInTaskbar;
             _loadingSettings = true;
             TextColorBox.Text = _s.TextColor;
@@ -800,6 +803,7 @@ namespace FloatFeed
                 if (_reader.IsVisible) _reader.DockTo(this);
             }
             _s.ShowInTaskbar = TaskbarBox.IsChecked == true;
+            ApplyAutoUpdateSetting(AutoUpdateBox.IsChecked == true);
 
             bool startup = StartupBox.IsChecked == true;
             if (startup != _s.StartWithWindows)

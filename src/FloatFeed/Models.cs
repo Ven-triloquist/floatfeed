@@ -43,6 +43,10 @@ namespace FloatFeed
         public double ReaderWidth { get; set; } = 640;
         public double ReaderHeight { get; set; } = 760;
 
+        // Updates
+        public bool AutoCheckUpdates { get; set; } = true;
+        public string DismissedUpdate { get; set; } = "";   // release tag whose banner the user closed
+
         // Colours as #RRGGBB
         public string TextColor { get; set; } = "#F2F2F2";
         public string AccentColor { get; set; } = "#5AA9FF";
