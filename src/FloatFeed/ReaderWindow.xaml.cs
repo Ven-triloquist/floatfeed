@@ -12,6 +12,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
 
 namespace FloatFeed
 {
@@ -40,6 +41,9 @@ namespace FloatFeed
         private bool _pendingExtract;       // page is loading hidden, simplify it when done
         private bool _awaitingNavStart;
         private ulong _pendingNavId;
+        private int _loadId;               // goes up with every load, so late results of an earlier one are dropped
+        private bool _revealPending;       // reader page is on its way; keep the old page hidden until it's there
+        private ulong _revealNavId;
         private int _webSteps;              // pages the user clicked through from the article (for Back)
         private bool _ownNavPending;
         private readonly DispatcherTimer _extractTimeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
@@ -92,12 +96,59 @@ namespace FloatFeed
             }
             catch (Exception) { /* not supported */ }
             HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+
+            _settleTimer.Tick += (_, __) => { _settleTimer.Stop(); Redock(); };
+            _lateSettleTimer.Tick += (_, __) => { _lateSettleTimer.Stop(); Redock(); };
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
 
-        private const int WM_EXITSIZEMOVE = 0x0232;
+        private const int WM_WINDOWPOSCHANGED = 0x0047, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+        private bool _userSizing;
+
+        // Windows moves windows by itself when monitors sleep, wake or reconnect, and may move only this one.
+        private readonly DispatcherTimer _settleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        private readonly DispatcherTimer _lateSettleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+
+        private void Redock()
+        {
+            if (IsVisible && !_userSizing && !_dragging && Owner != null) DockTo(Owner);
+        }
+
+        private void RedockAfterDisplayChange()
+        {
+            // These events can arrive on another thread, and Windows can still move windows afterwards: settle twice.
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _settleTimer.Stop(); _settleTimer.Start();
+                _lateSettleTimer.Stop(); _lateSettleTimer.Start();
+            }));
+        }
+
+        private void OnDisplaySettingsChanged(object? sender, EventArgs e) => RedockAfterDisplayChange();
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionUnlock) RedockAfterDisplayChange();
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume) RedockAfterDisplayChange();
+        }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (msg == WM_ENTERSIZEMOVE) _userSizing = true;
+            else if (msg == WM_EXITSIZEMOVE) _userSizing = false;
+            else if (msg == WM_WINDOWPOSCHANGED && _s.AnchorReader && IsVisible && !_positioning && !_userSizing)
+            {
+                // Something other than DockTo moved an anchored panel: bring it back once things are quiet.
+                _settleTimer.Stop();
+                _settleTimer.Start();
+            }
+
             // After the user resizes an anchored panel (say from the edge next to the widget),
             // put it back beside the widget at its new size.
             if (msg == WM_EXITSIZEMOVE && _s.AnchorReader && Owner != null)
@@ -206,7 +257,7 @@ namespace FloatFeed
         /// <summary>Place the panel beside the main window, on whichever side has more room.</summary>
         public void DockTo(Window main)
         {
-            if (!Docked) return;
+            if (!Docked || main.WindowState == WindowState.Minimized) return;
             var mainHwnd = new WindowInteropHelper(main).Handle;
             if (mainHwnd == IntPtr.Zero || !GetWindowRect(mainHwnd, out var mr)) return;
             var me = new WindowInteropHelper(this).EnsureHandle();
@@ -230,8 +281,9 @@ namespace FloatFeed
             else if (_side > 0 && spaceRight >= minW) onLeft = false;
             else onLeft = spaceLeft >= spaceRight;
             _side = onLeft ? -1 : 1;
-            int space = Math.Max(spaceLeft, spaceRight);
+            int space = onLeft ? spaceLeft : spaceRight;
             if (w > space && space >= minW) w = space;
+            w = Math.Min(w, wa.Right - wa.Left);
 
             int x = onLeft ? mr.Left - gap - w : mr.Right + gap;
             x = Math.Max(wa.Left, Math.Min(x, wa.Right - w));
@@ -242,7 +294,15 @@ namespace FloatFeed
             _positioning = true;
             try
             {
-                SetWindowPos(me, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+                // Moving to a monitor with other scaling makes WPF resize the window again on arrival,
+                // so check where it ended up and place it a second time if needed.
+                for (int i = 0; i < 2; i++)
+                {
+                    if (GetWindowRect(me, out var now) && now.Left == x && now.Top == y
+                        && now.Right - now.Left == w && now.Bottom - now.Top == h) break;
+                    SetWindowPos(me, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
             }
             finally
             {
@@ -330,6 +390,13 @@ namespace FloatFeed
 
         public async void Open(Article a)
         {
+            // Second click of a double-click: this article is already on its way.
+            if (a == _article && IsVisible && (_pendingExtract || _init?.IsCompleted == false))
+            {
+                Activate();
+                return;
+            }
+            int id = ++_loadId;
             _article = a;
             _onOpened(a);
             UpdateHeader();
@@ -345,7 +412,7 @@ namespace FloatFeed
 
             _init ??= InitWebAsync();
             _webReady = await _init;
-            if (_article != a) return;   // user moved on while WebView2 was starting
+            if (_article != a || id != _loadId) return;   // user moved on while WebView2 was starting
             Load(a);
         }
 
@@ -363,6 +430,7 @@ namespace FloatFeed
                 core.Settings.IsPasswordAutosaveEnabled = false;
                 core.NavigationStarting += Core_NavigationStarting;
                 core.NavigationCompleted += Core_NavigationCompleted;
+                core.DOMContentLoaded += (_, e) => Reveal(e.NavigationId);
                 core.NewWindowRequested += Core_NewWindowRequested;
                 core.HistoryChanged += (_, __) => UpdateButtons();
                 _webReady = true;
@@ -383,8 +451,11 @@ namespace FloatFeed
 
         private void Load(Article a)
         {
+            _loadId++;
             _pendingExtract = false;
             _awaitingNavStart = false;
+            _pendingNavId = 0;
+            _revealPending = false;
             _extractTimeout.Stop();
             SetStatus("");
 
@@ -418,6 +489,7 @@ namespace FloatFeed
         private void NavigateWeb(string url, bool visible)
         {
             _inReaderDoc = false;
+            _revealPending = false;
             _lastDocBody = null;
             _webSteps = 0;
             _ownNavPending = true;   // WebView2 reports API navigations as "user initiated"; don't count this one
@@ -554,15 +626,25 @@ namespace FloatFeed
                 return;
             }
 
+            _pendingExtract = false;
+            _awaitingNavStart = false;
+            _extractTimeout.Stop();
+            // The original web page may still be loaded: keep it out of sight until the reader page replaces it.
+            if (!_inReaderDoc || Web.Visibility != Visibility.Visible)
+            {
+                ShowInfo(a, "Loading reader view…", a.Preview, showBrowserButton: false);
+                _revealNavId = 0;
+                _revealPending = true;
+            }
             _inReaderDoc = true;
             SetPageBackground(readerPage: true);
-            SetWebVisible(true);
             try
             {
                 Web.CoreWebView2.NavigateToString(page);
             }
             catch (Exception ex)
             {
+                _revealPending = false;
                 SetStatus("Couldn't show the article: " + ex.Message);
             }
             UpdateButtons();
@@ -656,12 +738,13 @@ namespace FloatFeed
         {
             var a = _article;
             if (a == null || !_webReady) return;
+            int id = _loadId;
             SetStatus("Simplifying the page…");
 
             string json = "null";
             try { json = await Web.CoreWebView2.ExecuteScriptAsync(ExtractScript); }
             catch (Exception) { /* page went away */ }
-            if (a != _article) return;
+            if (a != _article || id != _loadId) return;
 
             string html = "";
             int length = 0;
@@ -698,7 +781,7 @@ namespace FloatFeed
             if (uri.StartsWith(AppLinkPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 e.Cancel = true;
-                HandleAppLink(uri.Substring(AppLinkPrefix.Length));
+                if (_inReaderDoc && e.IsUserInitiated) HandleAppLink(uri.Substring(AppLinkPrefix.Length));
                 return;
             }
 
@@ -706,9 +789,13 @@ namespace FloatFeed
             {
                 // Links inside the clean reader page open in the normal browser.
                 e.Cancel = true;
-                if (e.IsUserInitiated) OpenExternal(uri);
+                if (_ownNavPending) _ownNavPending = false;   // our own page load, overtaken by the reader page
+                else if (e.IsUserInitiated && !e.IsRedirected) OpenExternal(uri);
                 return;
             }
+
+            if (_revealPending && !IsWebLink(uri)) _revealNavId = e.NavigationId;
+            if (e.IsRedirected) return;   // same navigation, already counted
 
             if (IsWebLink(uri))
             {
@@ -737,17 +824,30 @@ namespace FloatFeed
 
         private async void Core_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
         {
+            Reveal(e.NavigationId);
             if (_pendingExtract && e.NavigationId == _pendingNavId)
             {
                 _pendingExtract = false;
                 _extractTimeout.Stop();
-                await TryExtractAsync();
+                if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled && _article != null)
+                    ShowInfo(_article, "Couldn't load the page (" + e.WebErrorStatus + ")", _article.Preview, showBrowserButton: true);
+                else
+                    await TryExtractAsync();
             }
             else if (!_inReaderDoc && !_pendingExtract)
             {
                 if (e.IsSuccess || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) SetStatus("");
                 else SetStatus("Couldn't load the page (" + e.WebErrorStatus + ")");
             }
+            UpdateButtons();
+        }
+
+        /// <summary>Show the WebView once the reader page has replaced whatever was loaded before.</summary>
+        private void Reveal(ulong navigationId)
+        {
+            if (!_revealPending || navigationId != _revealNavId) return;
+            _revealPending = false;
+            SetWebVisible(true);
             UpdateButtons();
         }
 
@@ -892,6 +992,8 @@ namespace FloatFeed
 
         public void HideReader()
         {
+            _loadId++;
+            _revealPending = false;
             _pendingExtract = false;
             _awaitingNavStart = false;
             _extractTimeout.Stop();
@@ -923,6 +1025,12 @@ namespace FloatFeed
 
         private void Window_Closed(object? sender, EventArgs e)
         {
+            // Static events: they would keep this window alive.
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            _settleTimer.Stop();
+            _lateSettleTimer.Stop();
             try { Web.Dispose(); } catch (Exception) { }
         }
     }
